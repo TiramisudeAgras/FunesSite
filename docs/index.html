@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Funes</title>
+  <meta name="description" content="Browse ACF quiz bowl packets, write your own, host games and practice alone.">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://www.qbreader.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="wordmark" href="#/">Funes</a>
+    <nav aria-label="Main">
+      <a href="#/" data-nav="archive">Archive</a>
+      <a href="#/packets" data-nav="packets">My packets</a>
+      <a href="#/games" data-nav="games">Games</a>
+      <a href="#/progress" data-nav="progress">Progress</a>
+      <span class="last">
+        <a href="#/how-to-host" data-nav="guide">How to host</a>
+        <a href="#/about" data-nav="about">About Funes</a>
+      </span>
+    </nav>
+  </header>
+  <main id="main" tabindex="-1"></main>
+  <footer class="foot">
+    <p>Questions from <a href="https://www.qbreader.org/" rel="noopener">QB Reader</a>, for practice only. Not affiliated with ACF.</p>
+    <p>Made by Santiago A.G.</p>
+  </footer>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <noscript>Funes needs JavaScript.</noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
