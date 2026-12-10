@@ -10,6 +10,13 @@ export const REGULATION = 20;
 export const MAX_TEAMS = 6;
 const UNDO_STEPS = 120;
 
+/** How many played tossups a player was in the game for. Games saved before this was kept count every tossup for active players. */
+export const tossupsHeard = (results, player) => results.filter((r) => (r.on ? r.on.includes(player.id) : player.active)).length;
+
+/** For each correct buzz with the words on screen, how much of the question had been shown (0 to 1). */
+export const buzzPoints = (results, id) => results.flatMap((r) => r.attempts)
+  .filter((a) => a.player === id && a.points === 10 && Number.isFinite(a.word) && a.of > 0).map((a) => Math.min(1, a.word / a.of));
+
 /** Something the host tried that the rules or the moment don't allow. */
 export class GameError extends Error {}
 
@@ -20,6 +27,7 @@ const copy = (v) => JSON.parse(JSON.stringify(v));
 const newState = () => ({
   phase: 'lobby', // lobby, ready, reading, finished, buzzed, bonus, done, over
   index: 0, bonusIndex: 0, word: 0,
+  thrown: 0, // tossups thrown out so far; each is replaced by the next one in the packet
   buzz: null, lockedOut: [], attempts: [], bonus: null,
   results: [],
 });
@@ -131,7 +139,10 @@ export class Game {
     return score.flatMap((n, k) => (n === best ? [k] : []));
   }
 
-  get overtime() { return this.state.index >= this.regulation; }
+  /** Which tossup of the game this is, counting from 0. Thrown-out tossups don't count. */
+  get gameIndex() { return this.state.index - (this.state.thrown ?? 0); }
+
+  get overtime() { return this.gameIndex >= this.regulation; }
 
   // ---- Play
 
@@ -172,7 +183,8 @@ export class Game {
         const player = this.player(data.player);
         need(['reading', 'finished'].includes(g.phase), 'There is no live tossup.');
         need(!g.lockedOut.includes(player.team), 'That team cannot answer this tossup.');
-        g.buzz = { player: player.id, team: player.team, interrupt: g.phase === 'reading' };
+        // With the words on screen, the word reached is the buzz point. Read aloud, Funes can't know it.
+        g.buzz = { player: player.id, team: player.team, interrupt: g.phase === 'reading', word: this.mode === 'screen' ? g.word : null };
         g.phase = 'buzzed';
       },
       judge: () => this.judge(Boolean(data.correct)),
@@ -189,6 +201,7 @@ export class Game {
         // Sudden death is only between the teams tied for first.
         if (this.overtime) g.lockedOut = this.teams.map((_, k) => k).filter((k) => !tied.includes(k));
       },
+      throwOut: () => this.throwOut(),
       end: () => { need(!['lobby', 'over'].includes(g.phase), 'There is no game to end.'); if (g.phase !== 'done') this.record(); g.phase = 'over'; },
     }[action];
     need(play, 'Unknown action.');
@@ -201,10 +214,10 @@ export class Game {
   judge(correct) {
     const g = this.state;
     need(g.phase === 'buzzed', 'Nobody has buzzed.');
-    const { player, team, interrupt } = g.buzz;
+    const { player, team, interrupt, word } = g.buzz;
     const negged = g.attempts.some((a) => a.points < 0);
     const points = correct ? 10 : interrupt && !negged ? -5 : 0;
-    g.attempts.push({ player, team, points });
+    g.attempts.push({ player, team, points, ...(Number.isFinite(word) ? { word, of: this.split[g.index].length } : {}) });
     g.buzz = null;
 
     if (correct) {
@@ -220,17 +233,40 @@ export class Game {
     g.phase = interrupt ? 'reading' : 'finished';
   }
 
+  /**
+   * Throw out the question being played, as a moderator does after a misread or a flawed question.
+   * A tossup is replaced by the next one in the packet and anything answered on it is void.
+   * A bonus is replaced by the next bonus, for the same team.
+   */
+  throwOut() {
+    const g = this.state;
+    if (g.phase === 'bonus') {
+      const spare = this.packet.bonuses[g.bonusIndex];
+      need(spare?.parts.length, 'This packet has no spare bonus to replace this one.');
+      g.bonus = { team: g.bonus.team, index: g.bonusIndex++, parts: spare.parts.map(() => null) };
+      return;
+    }
+    need(['ready', 'reading', 'finished', 'buzzed'].includes(g.phase), 'There is no tossup to throw out.');
+    need(g.index + 1 < this.packet.tossups.length, 'This packet has no spare tossup to replace this one.');
+    Object.assign(g, { index: g.index + 1, thrown: (g.thrown ?? 0) + 1, word: 0, buzz: null, lockedOut: [], attempts: [], bonus: null, phase: 'ready' });
+    if (this.overtime) {
+      const tied = this.leaders();
+      g.lockedOut = this.teams.map((_, k) => k).filter((k) => !tied.includes(k));
+    }
+  }
+
   record() {
     const g = this.state;
-    g.results.push({ index: g.index, attempts: g.attempts, bonus: g.bonus });
+    // Who was playing, so substitutes' stats count only the tossups they heard.
+    g.results.push({ index: g.index, attempts: g.attempts, bonus: g.bonus, on: this.players.filter((p) => p.active).map((p) => p.id) });
   }
 
   close() {
     const g = this.state;
     this.record();
     g.phase = 'done';
-    const played = g.index + 1;
-    if ((played >= this.regulation && this.leaders().length === 1) || played >= this.packet.tossups.length) g.phase = 'over';
+    const played = this.gameIndex + 1;
+    if ((played >= this.regulation && this.leaders().length === 1) || g.index + 1 >= this.packet.tossups.length) g.phase = 'over';
   }
 
   /** Reveal one more word. Returns the delay before the next, or null when nothing is left. */
@@ -254,12 +290,13 @@ export class Game {
     const base = copy({
       mode: this.mode, wpm: this.wpm, tossupsOnly: this.tossupsOnly, teams: this.teams, players: this.players, score: this.score(), leaders: this.leaders(),
       regulation: this.regulation, overtime: started && this.overtime,
-      phase: g.phase, index: g.index, buzz: g.buzz, lockedOut: g.lockedOut, attempts: g.attempts, results: g.results,
-      halftime: g.phase === 'done' && this.regulation === REGULATION && g.index === REGULATION / 2 - 1,
+      phase: g.phase, index: g.index, gameIndex: this.gameIndex, thrown: g.thrown ?? 0, buzz: g.buzz, lockedOut: g.lockedOut, attempts: g.attempts, results: g.results,
+      halftime: g.phase === 'done' && this.regulation === REGULATION && this.gameIndex === REGULATION / 2 - 1,
     });
     if (host) {
       return {
         ...base, title: this.packet.title, set: this.packet.set, number: this.packet.number, word: g.word, canUndo: this.history.length > 0,
+        spareTossup: g.index + 1 < this.packet.tossups.length, spareBonus: Boolean(this.packet.bonuses[g.bonusIndex]?.parts.length),
         tossup: started ? { ...tossup, words: this.split[g.index] } : null,
         bonus: bonus ? { team: g.bonus.team, marks: [...g.bonus.parts], leadin: bonus.leadin, parts: bonus.parts, answers: bonus.answers } : null,
       };

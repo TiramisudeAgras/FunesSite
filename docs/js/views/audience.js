@@ -1,7 +1,7 @@
 // The window for a projector or screen sharing. It mirrors the host's game in this
 // browser, and is only ever sent what the audience may see.
 
-import { h, rich, section } from '../ui.js';
+import { h, keepAwake, rich, section, toast, typing } from '../ui.js';
 import { byId, countdown, headline, listed, playerStats, scoresheet, signed, winner } from './scoring.js';
 
 export async function audienceView(page, id) {
@@ -9,7 +9,17 @@ export async function audienceView(page, id) {
   let s = null;
   const scores = h('div.scores'), text = h('div.audience-text'), status = h('div.audience-status'), sheet = h('section.sheet-box');
   const waiting = h('div.blank', h('h1', 'Waiting for the host'), h('p', 'Keep the game open in the host’s window. This one follows along.'));
-  const screen = h('div.audience-screen', scores, text, status, sheet);
+  // Full screen hides the browser's own bars on a projector. F does the same.
+  const full = () => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else document.documentElement.requestFullscreen?.().catch(() => toast('This browser would not go full screen. Try F11.'));
+  };
+  const fullButton = h('button.quiet.full-screen', { onclick: (e) => { e.currentTarget.blur(); full(); } }, 'Full screen ', h('kbd', 'F'));
+  const onFull = () => { fullButton.hidden = Boolean(document.fullscreenElement); };
+  const keys = (e) => { if (!typing(e) && !e.repeat && e.key.toLowerCase() === 'f') { e.preventDefault(); full(); } };
+  document.addEventListener('fullscreenchange', onFull);
+  document.addEventListener('keydown', keys);
+  const screen = h('div.audience-screen', fullButton, scores, text, status, sheet);
 
   const drawScores = section(scores, (teams, score) => teams.map((t, k) => h('div', { class: `team-${k}` }, h('span', t.name), h('strong', String(score[k])))));
   const drawText = section(text, (phase, title, tossup, bonus, note) => {
@@ -58,5 +68,11 @@ export async function audienceView(page, id) {
   page.classList.add('wide');
   page.replaceChildren(waiting);
   channel.postMessage('hello');
-  return () => channel.close();
+  const awake = keepAwake();
+  return () => {
+    awake();
+    channel.close();
+    document.removeEventListener('fullscreenchange', onFull);
+    document.removeEventListener('keydown', keys);
+  };
 }

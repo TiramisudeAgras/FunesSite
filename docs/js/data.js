@@ -1,7 +1,7 @@
 // Everything Funes remembers: the archive, your packets, your games and backups.
 // The database and fetch are passed in, so the tests can stand in for both.
 
-import { Game } from './game.js';
+import { buzzPoints, Game, tossupsHeard } from './game.js';
 import { normalizePacket } from './text.js';
 
 const API = 'https://www.qbreader.org/api';
@@ -123,7 +123,24 @@ export function createData(db, fetcher = (...args) => fetch(...args)) {
     async list() {
       return (await db.all('games')).sort((a, b) => b.updated - a.updated).map((saved) => {
         const game = Game.restore(saved);
-        return { id: saved.id, updated: saved.updated, title: game.packet.title, teams: game.teams.map((t) => t.name), score: game.score(), phase: game.state.phase, index: game.state.index };
+        const { results } = game.state;
+        // One line per named player who took part, for stats across games.
+        const tries = results.flatMap((r) => r.attempts);
+        const players = game.players
+          .filter((p) => p.name !== game.teams[p.team]?.name && (p.active || tries.some((a) => a.player === p.id)))
+          .map((p) => {
+            const mine = tries.filter((a) => a.player === p.id);
+            const buzzes = buzzPoints(results, p.id);
+            return {
+              name: p.name, team: game.teams[p.team]?.name ?? '', heard: tossupsHeard(results, p),
+              tens: mine.filter((a) => a.points === 10).length, negs: mine.filter((a) => a.points < 0).length,
+              buzzSum: buzzes.reduce((a, b) => a + b, 0), buzzN: buzzes.length,
+            };
+          });
+        return {
+          id: saved.id, updated: saved.updated, title: game.packet.title, teams: game.teams.map((t) => t.name), score: game.score(),
+          phase: game.state.phase, gameIndex: game.gameIndex, heard: results.length, players,
+        };
       });
     },
     async get(id) {

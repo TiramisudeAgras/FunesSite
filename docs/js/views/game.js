@@ -1,12 +1,43 @@
 // Hosting: the list of games, and the console the host reads and scores from.
 
 import { MAX_TEAMS } from '../game.js';
-import { act, data, h, hostGame, rich, section, toast, typing } from '../ui.js';
-import { countdown, headline, listed, playerLine, playerStats, scoresheet, winner } from './scoring.js';
+import { act, copyText, count, data, h, hostGame, keepAwake, rich, saveCSV, section, store, toast, typing } from '../ui.js';
+import { asPercent, countdown, headline, listed, per20, playerLine, playerStats, scoresheet, sheetCSV, summaryText, winner } from './scoring.js';
+
+/** Every named player across the games saved here, matched by name as typed. */
+function clubStats(list) {
+  const rows = new Map();
+  for (const g of list) {
+    if (!g.heard) continue;
+    for (const p of g.players) {
+      const key = p.name.toLowerCase();
+      const r = rows.get(key) ?? { name: p.name, games: 0, heard: 0, tens: 0, negs: 0, buzzSum: 0, buzzN: 0 };
+      r.games++; r.heard += p.heard ?? 0; r.tens += p.tens; r.negs += p.negs; r.buzzSum += p.buzzSum ?? 0; r.buzzN += p.buzzN ?? 0;
+      rows.set(key, r);
+    }
+  }
+  return [...rows.values()].map((r) => ({ ...r, points: r.tens * 10 - r.negs * 5, pp20: per20(r.tens * 10 - r.negs * 5, r.heard), buzz: r.buzzN ? r.buzzSum / r.buzzN : null }))
+    .sort((a, b) => (b.pp20 ?? -Infinity) - (a.pp20 ?? -Infinity) || b.tens - a.tens || a.name.localeCompare(b.name));
+}
+
+function clubTable(list) {
+  const rows = clubStats(list);
+  if (!rows.length) return null;
+  const head = ['Player', 'Games', 'Heard', 'Correct', 'Negs', 'Points', 'Per 20', 'Avg. buzz'];
+  const cells = (r) => [r.games, r.heard, r.tens, r.negs, r.points, r.pp20 ?? '–', asPercent(r.buzz) || '–'];
+  const csv = () => saveCSV('Funes player stats', [['Player', 'Games', 'Tossups heard', 'Correct', 'Negs', 'Tossup points', 'Points per 20 heard', 'Average buzz'],
+    ...rows.map((r) => [r.name, r.games, r.heard, r.tens, r.negs, r.points, r.pp20 ?? '', asPercent(r.buzz)])]);
+  return h('section.club', { 'aria-labelledby': 'club-h' },
+    h('div.section-head', h('h2', { id: 'club-h' }, 'Player stats'), h('button.quiet', { onclick: csv }, 'Save as spreadsheet')),
+    h('p.meta', `Every named player in the games on this browser, matched by name, so type names the same way each time. ${count(list.filter((g) => g.heard).length, 'game')} counted. “Per 20” is points per 20 tossups heard, which is fair to substitutes. “Avg. buzz” is how far into the question correct buzzes came, from games with the words on screen.`),
+    h('div.scroll', h('table.record',
+      h('thead', h('tr', head.map((t) => h('th', { scope: 'col' }, t)))),
+      h('tbody', rows.map((r) => h('tr', h('th', { scope: 'row' }, r.name), cells(r).map((v) => h('td', String(v)))))))));
+}
 
 export async function gamesView(page) {
   const list = await data.games.list();
-  const status = (g) => (g.phase === 'over' ? 'Finished' : g.phase === 'lobby' ? 'Not started' : `On tossup ${g.index + 1}`);
+  const status = (g) => (g.phase === 'over' ? 'Finished' : g.phase === 'lobby' ? 'Not started' : `On tossup ${g.gameIndex + 1}`);
   const versus = (g) => g.teams.join(' vs. ');
   page.replaceChildren(
     h('div.title-row', h('h1', 'Games'), h('div.actions', h('a.button', { href: '#/how-to-host' }, 'How to host'))),
@@ -24,6 +55,7 @@ export async function gamesView(page) {
         }, 'Delete'))))
       : h('div.blank', h('p', 'No games yet. Open any packet and choose “Host a game”. Games are saved as you play, so you can stop and come back.'),
         h('a.button.primary', { href: '#/' }, 'Pick a packet')),
+    clubTable(list),
   );
 }
 
@@ -171,9 +203,20 @@ export async function hostView(page, id) {
     locked.includes(k) ? h('p.meta', s.attempts.some((a) => a.team === k) ? 'Already answered' : 'Not in the tiebreaker')
       : h('div.actions', players.filter((p) => p.team === k).map((p) => button('button.buzz-in', p.name, 'buzz', { player: p.id }, p.key))))));
 
-  const drawControls = section(controls, (phase, mode, players, locked, names, buzz, negged, halftime, tied, canUndo) => {
+  // A misread or a flawed question is thrown out and replaced by the next one in the packet.
+  const throwOut = (what, spare) => h('button.quiet', {
+    disabled: !spare,
+    title: spare ? `Replace this ${what} with the next one in the packet` : `This packet has no spare ${what}`,
+    onclick: (e) => {
+      if (e.detail) e.currentTarget.blur();
+      if (send('throwOut')) toast(`${what === 'bonus' ? 'Bonus' : 'Tossup'} thrown out. Read the next one in its place. Undo brings it back.`);
+    },
+  }, `Throw out ${what}`);
+
+  const drawControls = section(controls, (phase, mode, players, locked, names, buzz, negged, halftime, tied, canUndo, spareTossup, spareBonus) => {
     const undo = canUndo ? button('button.quiet', 'Undo', 'undo', {}, 'U') : null;
-    const row = (...x) => h('div.actions', x, undo);
+    const tossupOut = ['ready', 'reading', 'finished', 'buzzed'].includes(phase) ? throwOut('tossup', spareTossup) : null;
+    const row = (...x) => h('div.actions', x, undo, phase === 'bonus' ? throwOut('bonus', spareBonus) : tossupOut);
     const dead = (spec) => button(spec, 'Nobody has it', 'dead', {}, 'D');
     if (phase === 'ready') return row(button('button.primary', 'Start reading', 'read', {}, 'Space'));
     if (phase === 'reading') {
@@ -222,10 +265,17 @@ export async function hostView(page, id) {
       play.disabled = !pick.options.length;
       if (!pick.options.length) again.replaceChildren(h('a.button', { href: '#/' }, 'Pick another packet'));
     })().catch(() => {});
-    return h('div.over', h('h1', text), playerStats(s), again, h('p.meta', 'The next game keeps these teams. This one stays in Games.'), h('div.actions', button('button.quiet', 'Undo', 'undo', {}, 'U')));
+    return h('div.over', h('h1', text), playerStats(s),
+      h('div.actions', h('button', { onclick: () => copyText(summaryText(s, s.title), 'Result copied. Paste it in your team chat.') }, 'Copy result'),
+        h('button', { onclick: () => saveCSV(`${s.title} ${s.teams.map((t) => t.name).join(' vs ')}`, sheetCSV(s, s.title)) }, 'Save as spreadsheet')),
+      again, h('p.meta', 'The next game keeps these teams. This one stays in Games.'), h('div.actions', button('button.quiet', 'Undo', 'undo', {}, 'U')));
   });
 
-  const drawSheet = section(sheet, (shown) => (shown ? [h('h2', 'Scoresheet'), scoresheet(s)] : null));
+  const fileName = () => `${s.title} ${s.teams.map((t) => t.name).join(' vs ')}`;
+  const exports = () => h('div.actions',
+    h('button.quiet', { onclick: () => copyText(summaryText(s, s.title), 'Result copied. Paste it in your team chat.') }, 'Copy result'),
+    h('button.quiet', { onclick: () => saveCSV(fileName(), sheetCSV(s, s.title)) }, 'Save as spreadsheet'));
+  const drawSheet = section(sheet, (shown, any) => (shown ? [h('div.section-head', h('h2', 'Scoresheet'), any ? exports() : null), scoresheet(s)] : null));
 
   // ---- Side column
 
@@ -238,8 +288,28 @@ export async function hostView(page, id) {
     },
   }, 'Open audience window'), h('p.meta', 'For a projector or screen sharing. It shows the score and never an answer too early.'));
 
+  // Question text size, for reading from a laptop across the table or a tablet in hand.
+  const SIZES = [0.85, 1, 1.15, 1.3, 1.5, 1.75];
+  let size = SIZES.includes(store.get('read-size')) ? store.get('read-size') : 1;
+  const sizeLabel = h('output');
+  const resize = (step) => {
+    size = SIZES[Math.min(SIZES.length - 1, Math.max(0, SIZES.indexOf(size) + step))];
+    store.set('read-size', size);
+    page.style.setProperty('--read', size);
+    sizeLabel.textContent = `${Math.round(size * 100)}%`;
+    smaller.disabled = size === SIZES[0];
+    larger.disabled = size === SIZES.at(-1);
+  };
+  // Like the other buttons, drop focus after a mouse click so Space still reads the next tossup.
+  const sizer = (label, step, text) => h('button.quiet', { 'aria-label': label, onclick: (e) => { if (e.detail) e.currentTarget.blur(); resize(step); } }, text);
+  const smaller = sizer('Smaller question text', -1, 'A−');
+  const larger = sizer('Larger question text', 1, 'A+');
+  const textSize = h('div.text-size', h('span.meta', 'Question text'), smaller, sizeLabel, larger);
+  resize(0);
+
   page.classList.add('wide');
-  page.replaceChildren(h('div.console', h('div.stage', lobby, over, questionBox, controls, bonusBox), h('aside', teamsBox, h('div.actions', addTeam, edit, end), audience), sheet));
+  page.replaceChildren(h('div.console', h('div.stage', lobby, over, questionBox, controls, bonusBox), h('aside', teamsBox, h('div.actions', addTeam, edit, end), textSize, audience), sheet));
+  const awake = keepAwake();
 
   function show() {
     s = game.view({ host: true });
@@ -249,10 +319,11 @@ export async function hostView(page, id) {
     drawOver(isOver, isOver ? winner(s) : '', s.set, s.number);
     drawQuestion(started ? headline(s) : '', started && !isOver ? s.tossup : null, Boolean(s.bonus));
     spans.forEach((x, k) => x.classList.toggle('unread', s.mode === 'screen' && k >= s.word && ['ready', 'reading', 'buzzed'].includes(s.phase)));
-    drawControls(s.phase, s.mode, numbered(), s.lockedOut, s.teams.map((t) => t.name), s.buzz, s.attempts.some((a) => a.points < 0), s.halftime, s.phase === 'done' && s.index + 1 === s.regulation ? s.leaders.map((k) => s.teams[k].name) : null, s.canUndo);
+    drawControls(s.phase, s.mode, numbered(), s.lockedOut, s.teams.map((t) => t.name), s.buzz, s.attempts.some((a) => a.points < 0), s.halftime, s.phase === 'done' && s.gameIndex + 1 === s.regulation ? s.leaders.map((k) => s.teams[k].name) : null, s.canUndo, s.spareTossup, s.spareBonus);
     controls.classList.toggle('live', ['reading', 'finished', 'buzzed'].includes(s.phase));
     drawBonus(isOver ? null : s.bonus, s.phase === 'bonus', s.bonus ? s.teams[s.bonus.team].name : '');
-    drawSheet(started ? [s.results, s.teams, s.players] : null);
+    drawSheet(started ? [s.results, s.teams, s.players] : null, s.results.length > 0 && !isOver); // at the end, they sit under the result
+    textSize.hidden = !started || isOver;
     edit.hidden = !started || isOver;
     edit.textContent = editing ? 'Done editing' : 'Edit players';
     end.hidden = !started || isOver;
@@ -278,6 +349,7 @@ export async function hostView(page, id) {
   pace();
 
   return () => {
+    awake();
     document.removeEventListener('keydown', keys);
     clearTimeout(timer);
     // After “Play again”, the audience window moves on to the new game too.

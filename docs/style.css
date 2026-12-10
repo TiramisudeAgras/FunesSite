@@ -219,6 +219,7 @@ dialog form { display: grid; gap: 0.8rem; }
 .record thead th { border-top: 0; color: var(--muted); font-size: 0.92rem; }
 .record tbody th { font-weight: 500; }
 .record tfoot { font-weight: 600; }
+.record tr > :first-child { position: sticky; left: 0; background: var(--sheet); } /* names stay in view when the table scrolls sideways */
 
 /* Live games */
 .team-0 { --team: var(--team-a); }
@@ -270,6 +271,19 @@ dialog form { display: grid; gap: 0.8rem; }
 .sheet .start { border-left: 2px solid var(--rule); }
 .sheet tr > :first-child { position: sticky; left: 0; background: var(--sheet); }
 .sheet .total { font-weight: 600; }
+.sheet-box .section-head { margin-bottom: 0; }
+.sheet-box .section-head .actions { gap: 0.25rem; }
+/* The host can make the question larger or smaller; --read is set on the page. */
+.stage .reading { font-size: calc(1.35rem * var(--read, 1)); }
+.stage .answer { font-size: calc(1.06rem * var(--read, 1)); }
+.stage .bonus { font-size: calc(1.12rem * var(--read, 1)); }
+.text-size { display: flex; align-items: center; gap: 0.35rem; }
+.text-size .meta { margin-right: auto; }
+.text-size output { min-width: 3.2rem; text-align: center; font-variant-numeric: tabular-nums; }
+.club { margin-top: 2.5rem; }
+.review { margin-top: 1.5rem; }
+.review .q { padding-block: 0.9rem; }
+.review .verdict { font-size: 0.92rem; }
 
 .bonus:empty { display: none; }
 .lead { color: var(--muted); font-size: 1.08rem; max-width: 40rem; margin-top: 0.5rem; }
@@ -282,6 +296,7 @@ dialog form { display: grid; gap: 0.8rem; }
 .audience { display: grid; gap: 0.4rem; justify-items: start; }
 
 /* Audience window: read from across a room */
+.full-screen { justify-self: end; margin-bottom: -1rem; }
 .audience-screen { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.75rem; }
 .scores { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 .scores:is([data-teams="3"], [data-teams="5"], [data-teams="6"]) { grid-template-columns: repeat(3, 1fr); }
@@ -338,6 +353,7 @@ dialog form { display: grid; gap: 0.8rem; }
   .seasons tbody th { width: auto; }
   .packet-list li { gap: 0.6rem; padding-inline: 0.75rem; }
   .reading { font-size: 1.18rem; }
+  .stage .reading { font-size: calc(1.18rem * var(--read, 1)); }
   .top { position: relative; }
   .top nav .last { position: absolute; top: 0.5rem; right: 1rem; }
   .keys, kbd { display: none; }

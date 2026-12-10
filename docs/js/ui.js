@@ -77,10 +77,55 @@ export async function hostGame(ref, previous) {
   location.hash = `#/game/${game.id}`;
 }
 
-export function download(name, content) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(content)], { type: 'application/json' }));
-  h('a', { href: url, download: `${name.replace(/[^\p{L}\p{N} ,()-]+/gu, '').trim() || 'packet'}.json` }).click();
+/** Hand the person a file to save. */
+export function saveFile(name, text, ext = 'json', type = 'application/json') {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  h('a', { href: url, download: `${name.replace(/[^\p{L}\p{N} ,()-]+/gu, '').trim() || 'funes'}.${ext}` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export const download = (name, content) => saveFile(name || 'packet', JSON.stringify(content));
+
+/** A spreadsheet file. The byte-order mark makes Excel read accents correctly. */
+export function saveCSV(name, rows) {
+  const cell = (v) => {
+    if (typeof v === 'number') return String(v);
+    let text = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`; // never let a spreadsheet run a name as a formula
+    return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  saveFile(name, `\ufeff${rows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`, 'csv', 'text/csv;charset=utf-8');
+}
+
+export async function copyText(text, done = 'Copied. Paste it wherever you like.') {
+  try {
+    await navigator.clipboard.writeText(text);
+    return toast(done);
+  } catch { /* not allowed, or the page isn't on https: try the older way */ }
+  const box = h('textarea', { readonly: true, style: 'position:fixed;top:0;left:0;opacity:0' }, text);
+  document.body.append(box);
+  box.select();
+  let copied = false;
+  try { copied = document.execCommand('copy'); } catch { /* nothing more to try */ }
+  box.remove();
+  toast(copied ? done : 'This browser would not copy. Try “Save as spreadsheet” instead.');
+}
+
+/** Keep the screen on while a game is open, so a laptop or tablet doesn't dim mid-tossup. */
+export function keepAwake() {
+  let lock = null, stopped = false;
+  const ask = async () => {
+    if (stopped || lock || document.visibilityState !== 'visible' || !navigator.wakeLock) return;
+    try {
+      const got = await navigator.wakeLock.request('screen');
+      if (stopped) { got.release().catch(() => {}); return; }
+      lock = got;
+      lock.addEventListener('release', () => { lock = null; });
+    } catch { /* low battery, or not allowed: the screen just behaves as usual */ }
+  };
+  document.addEventListener('visibilitychange', ask);
+  ask();
+  return () => { stopped = true; document.removeEventListener('visibilitychange', ask); lock?.release().catch(() => {}); };
 }
 
 /** True while the person is typing, so single-key shortcuts stay out of the way. */
