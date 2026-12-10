@@ -55,7 +55,7 @@ export async function gamesView(page) {
         }, 'Delete'))))
       : h('div.blank', h('p', 'No games yet. Open any packet and choose “Host a game”. Games are saved as you play, so you can stop and come back.'),
         h('a.button.primary', { href: '#/' }, 'Pick a packet')),
-    clubTable(list),
+    clubTable(list) ?? '', // replaceChildren would print a bare null as the word "null"
   );
 }
 
